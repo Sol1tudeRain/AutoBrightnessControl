@@ -71,7 +71,9 @@ public final class Hooks implements IXposedHookLoadPackage {
                         // Skip Doze/AOD if the vendor exposes display state here.
                         try {
                             int state = XposedHelpers.getIntField(param.thisObject, "mDisplayState");
-                            if (state != Display.STATE_ON) return;
+                            if (state == Display.STATE_DOZE
+                                    || state == Display.STATE_DOZE_SUSPEND
+                                    || state == Display.STATE_OFF) return;
                         } catch (Throwable ignored) { }
 
                         int min = Math.max(1, Math.min(99, globalInt(ctx, KEY_MIN, 1)));
