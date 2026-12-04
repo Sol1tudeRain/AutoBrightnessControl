@@ -1,7 +1,8 @@
-name: Build LSPosed APK
+name: Build LSPosed APK (HyperOS auto range)
 on:
   workflow_dispatch:
   push:
+    branches: [hyperos-auto-range]
     paths: ['app/**', 'build.gradle', 'settings.gradle', 'gradle.properties', '.github/workflows/build.yml']
 jobs:
   android:
@@ -15,7 +16,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools"
+          packages: 'platform-tools'
       - name: Install Android 36 SDK
         run: sdkmanager 'platforms;android-36'
       - uses: gradle/actions/setup-gradle@v4
@@ -31,5 +32,5 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: BrightnessLink-LSPosed-debug-apk
+          name: BrightnessLink-HyperOS-auto-range-debug-apk
           path: app/build/outputs/apk/debug/*.apk
