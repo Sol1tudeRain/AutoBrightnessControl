@@ -7,8 +7,8 @@ android {
         applicationId 'dev.example.brightnesslink'
         minSdk 29
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0-hyperos-range'
+        versionCode 3
+        versionName '0.3.0-hyperos-integrated'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

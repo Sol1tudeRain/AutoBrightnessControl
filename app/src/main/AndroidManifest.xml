@@ -1,8 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="Brightness Link (HyperOS)" android:allowBackup="false" android:hasCode="true">
+    <application android:label="Brightness Link (HyperOS)" android:allowBackup="false"
+            android:hasCode="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="HyperOS adjustable minimum and maximum automatic brightness" />
+        <meta-data android:name="xposeddescription"
+            android:value="HyperOS automatic brightness min/max with integrated slider UI" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:value="android" />
+        <activity android:name=".RangeActivity" android:exported="true"
+                android:label="自动亮度范围">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>
