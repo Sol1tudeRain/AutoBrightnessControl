@@ -87,7 +87,7 @@ public final class Hooks implements IXposedHookLoadPackage {
                                 XposedBridge.log(TAG + "range applied "
                                         + old + " => " + target
                                         + " min=" + min + "% max=" + max + "%"
-                                        + " method=" + param.method.getName());
+                                        + " hook=AutomaticBrightnessController");
                         }
                     } catch (Throwable t) {
                         XposedBridge.log(TAG + "range hook error: " + t);
