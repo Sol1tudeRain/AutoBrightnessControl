@@ -1,9 +1,22 @@
 pluginManagement {
-    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    repositories {
+        google()
+        // Maven Central's public endpoint returned HTTP 429 on GitHub Actions.
+        // Use an officially documented Google Cloud mirror first.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    repositories {
+        google()
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        mavenCentral()
+    }
 }
 rootProject.name = 'BrightnessLink'
 include ':app'
