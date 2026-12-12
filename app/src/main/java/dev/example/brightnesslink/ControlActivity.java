@@ -5,25 +5,29 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
-import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Standalone controller for the original PixelOS BrightnessLink LSPosed hooks.
- * Uses root only to read/write Settings.Global; no KernelSU companion ZIP.
+ * Standalone PixelOS controller for automatic brightness min/max and AOD ratio.
+ * Both sliders and editable percentage fields write the same Settings.Global keys.
  */
 public final class ControlActivity extends Activity {
     private static final String AUTO_ENABLED = "brightnesslink_auto_enabled";
+    private static final String AUTO_MIN = "brightnesslink_auto_min";
     private static final String AUTO_CAP = "brightnesslink_auto_cap";
     private static final String AOD_ENABLED = "brightnesslink_aod_enabled";
     private static final String AOD_RATIO = "brightnesslink_aod_ratio";
@@ -33,141 +37,139 @@ public final class ControlActivity extends Activity {
     private static final int TEXT = 0xfff5f7fc;
     private static final int MUTED = 0xffabbad0;
     private static final int BLUE = 0xff68a6ff;
+    private static final int FIELD_BG = 0xff121b29;
+
+    private static final int MIN_FIELD = 0;
+    private static final int MAX_FIELD = 1;
+    private static final int AOD_FIELD = 2;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final SeekBar[] sliders = new SeekBar[3];
+    private final EditText[] inputs = new EditText[3];
+
     private Switch autoSwitch;
     private Switch aodSwitch;
-    private SeekBar autoSlider;
-    private SeekBar aodSlider;
-    private TextView autoValue;
-    private TextView aodValue;
     private TextView status;
-    private Button reload;
-
-    private volatile boolean loaded = false;
+    private Button applyButton;
+    private boolean loaded = false;
+    private boolean rendering = false;
     private boolean autoOn = false;
     private boolean aodOn = false;
-    private int cap = 100;
+    private int min = 1;
+    private int max = 100;
     private int ratio = 10;
 
-    @Override public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         buildUi();
         readSettings();
     }
 
-    private int dp(float v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    private int dp(float value) {
+        return (int) (getResources().getDisplayMetrics().density * value + 0.5f);
     }
 
-    private GradientDrawable background(int color, float radius) {
+    private GradientDrawable background(int color, int radius, boolean outlined) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(radius));
+        if (outlined) g.setStroke(dp(1), 0xff465b78);
         return g;
     }
 
-    private TextView label(String text, int size, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        if (bold) t.setTypeface(null, Typeface.BOLD);
-        return t;
+    private TextView text(String content, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(content);
+        v.setTextSize(size);
+        v.setTextColor(color);
+        if (bold) v.setTypeface(null, Typeface.BOLD);
+        return v;
     }
 
     private LinearLayout column() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        return box;
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        return c;
     }
 
-    private LinearLayout.LayoutParams withTop(int top) {
+    private LinearLayout.LayoutParams marginTop(int top) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
         p.topMargin = dp(top);
         return p;
     }
 
+    private LinearLayout card() {
+        LinearLayout card = column();
+        card.setPadding(dp(17), dp(18), dp(17), dp(20));
+        card.setBackground(background(PANEL, 20, false));
+        return card;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BG);
         LinearLayout root = column();
-        root.setPadding(dp(20), dp(28), dp(20), dp(32));
+        root.setPadding(dp(18), dp(25), dp(18), dp(30));
         scroll.addView(root);
         setContentView(scroll);
 
-        root.addView(label("PIXEL OS  /  LSPOSED", 12, BLUE, true));
-        root.addView(label("Brightness Link", 29, TEXT, true), withTop(10));
-        root.addView(label("自动亮度与 AOD 控制", 15, MUTED, false), withTop(4));
+        root.addView(text("PIXEL OS  /  LSPOSED", 12, BLUE, true));
+        root.addView(text("Brightness Link", 28, TEXT, true), marginTop(9));
+        root.addView(text("自动亮度上下限与 AOD 比例", 14, MUTED, false), marginTop(4));
 
-        LinearLayout autoCard = column();
-        autoCard.setPadding(dp(18), dp(20), dp(18), dp(22));
-        autoCard.setBackground(background(PANEL, 20));
-        root.addView(autoCard, withTop(24));
-
+        LinearLayout autoCard = card();
+        root.addView(autoCard, marginTop(22));
         LinearLayout autoHeader = new LinearLayout(this);
         autoHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView autoTitle = label("自动亮度上限", 18, TEXT, true);
-        autoHeader.addView(autoTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        autoHeader.addView(text("自动亮度范围", 18, TEXT, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
         autoSwitch = new Switch(this);
         autoSwitch.setEnabled(false);
         autoHeader.addView(autoSwitch);
         autoCard.addView(autoHeader);
+        autoCard.addView(text("仅限制自动亮度计算值，手动亮度不变", 12, MUTED, false),
+                marginTop(5));
 
-        autoCard.addView(label("仅限制系统自动亮度，不修改手动亮度", 12, MUTED, false),
-                withTop(6));
-        autoValue = label("100%", 30, BLUE, true);
-        autoCard.addView(autoValue, withTop(22));
-        autoSlider = new SeekBar(this);
-        autoSlider.setMax(99);
-        autoSlider.setProgress(99);
-        autoSlider.setEnabled(false);
-        autoSlider.setProgressTintList(ColorStateList.valueOf(BLUE));
-        autoSlider.setThumbTintList(ColorStateList.valueOf(BLUE));
-        autoCard.addView(autoSlider, withTop(8));
-        autoCard.addView(endpoints("1%", "100%"));
+        addField(autoCard, "最低自动亮度", MIN_FIELD, 1, 12);
+        addField(autoCard, "最高自动亮度", MAX_FIELD, 100, 17);
+        autoCard.addView(text("拖动滑块，或在右侧输入 1～100 的整数百分比。",
+                12, MUTED, false), marginTop(6));
 
-        LinearLayout aodCard = column();
-        aodCard.setPadding(dp(18), dp(20), dp(18), dp(22));
-        aodCard.setBackground(background(PANEL, 20));
-        root.addView(aodCard, withTop(16));
-
+        LinearLayout aodCard = card();
+        root.addView(aodCard, marginTop(15));
         LinearLayout aodHeader = new LinearLayout(this);
         aodHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView aodTitle = label("AOD 亮度比例", 18, TEXT, true);
-        aodHeader.addView(aodTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        aodHeader.addView(text("AOD 亮度比例", 18, TEXT, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
         aodSwitch = new Switch(this);
         aodSwitch.setEnabled(false);
         aodHeader.addView(aodSwitch);
         aodCard.addView(aodHeader);
+        aodCard.addView(text("基于保存的普通亮度计算；最低 AOD 请求值 0.005",
+                12, MUTED, false), marginTop(5));
+        addField(aodCard, "AOD 比例", AOD_FIELD, 10, 15);
 
-        aodCard.addView(label("按保存的普通屏幕亮度计算，最低请求亮度 0.005", 12,
-                MUTED, false), withTop(6));
-        aodValue = label("10%", 30, BLUE, true);
-        aodCard.addView(aodValue, withTop(22));
-        aodSlider = new SeekBar(this);
-        aodSlider.setMax(99);
-        aodSlider.setProgress(9);
-        aodSlider.setEnabled(false);
-        aodSlider.setProgressTintList(ColorStateList.valueOf(BLUE));
-        aodSlider.setThumbTintList(ColorStateList.valueOf(BLUE));
-        aodCard.addView(aodSlider, withTop(8));
-        aodCard.addView(endpoints("1%", "100%"));
+        applyButton = new Button(this);
+        applyButton.setText("应用输入的数字");
+        applyButton.setEnabled(false);
+        root.addView(applyButton, marginTop(20));
 
-        status = label("正在请求 Root 权限并读取设置…", 13, MUTED, false);
-        root.addView(status, withTop(22));
+        status = text("正在请求 Root 权限并读取设置…", 13, MUTED, false);
+        root.addView(status, marginTop(15));
 
-        reload = new Button(this);
-        reload.setText("刷新设置");
-        root.addView(reload, withTop(8));
+        Button reload = new Button(this);
+        reload.setText("刷新系统设置");
+        root.addView(reload, marginTop(10));
         reload.setOnClickListener(v -> readSettings());
 
-        root.addView(label(
-                "首次启用 LSPosed 模块后需重启手机。后续滑块调整会立即保存，AOD 新亮度在下一次进入 AOD 时应用。",
-                12, MUTED, false), withTop(18));
+        root.addView(text("输入数字后，按键盘「完成」或「应用输入的数字」。"
+                + " 滑块松手后自动保存；AOD 的新比例在下一次进入 AOD 时应用。",
+                12, MUTED, false), marginTop(17));
+        root.addView(text("只需 LSPosed APK；需要 KernelSU 提供 su 授权，不需要控制面板 ZIP。",
+                12, MUTED, false), marginTop(9));
 
         autoSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (!loaded) return;
@@ -179,46 +181,133 @@ public final class ControlActivity extends Activity {
             aodOn = checked;
             saveSettings();
         });
-        autoSlider.setOnSeekBarChangeListener(new SliderListener(true));
-        aodSlider.setOnSeekBarChangeListener(new SliderListener(false));
+        applyButton.setOnClickListener(v -> applyTypedValues());
     }
 
-    private LinearLayout endpoints(String left, String right) {
+    private void addField(LinearLayout parent, String title, int field,
+                          int initial, int top) {
         LinearLayout row = new LinearLayout(this);
-        TextView l = label(left, 12, MUTED, false);
-        TextView r = label(right, 12, MUTED, false);
-        r.setGravity(Gravity.RIGHT);
-        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(r, new LinearLayout.LayoutParams(0, -2, 1f));
-        return row;
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text(title, 15, TEXT, false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        EditText edit = new EditText(this);
+        edit.setSingleLine(true);
+        edit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        edit.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        edit.setSelectAllOnFocus(true);
+        edit.setTextSize(17);
+        edit.setTextColor(TEXT);
+        edit.setGravity(Gravity.CENTER);
+        edit.setPadding(dp(9), dp(8), dp(9), dp(8));
+        edit.setBackground(background(FIELD_BG, 10, true));
+        edit.setText(String.valueOf(initial));
+        edit.setEnabled(false);
+        row.addView(edit, new LinearLayout.LayoutParams(dp(78), -2));
+        TextView pct = text("%", 15, MUTED, false);
+        LinearLayout.LayoutParams pctParams = new LinearLayout.LayoutParams(-2, -2);
+        pctParams.leftMargin = dp(8);
+        row.addView(pct, pctParams);
+        parent.addView(row, marginTop(top));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMin(1);
+        slider.setMax(100);
+        slider.setProgress(initial);
+        slider.setEnabled(false);
+        slider.setProgressTintList(ColorStateList.valueOf(BLUE));
+        slider.setThumbTintList(ColorStateList.valueOf(BLUE));
+        parent.addView(slider, marginTop(7));
+        inputs[field] = edit;
+        sliders[field] = slider;
+
+        edit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE && loaded) {
+                applyTypedValues();
+                edit.clearFocus();
+                return true;
+            }
+            return false;
+        });
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress,
+                                                     boolean fromUser) {
+                if (!loaded || !fromUser || rendering) return;
+                int p = Math.max(1, Math.min(100, progress));
+                if (field == MIN_FIELD) {
+                    min = p;
+                    if (min > max) max = min;
+                } else if (field == MAX_FIELD) {
+                    max = p;
+                    if (max < min) min = max;
+                } else {
+                    ratio = p;
+                }
+                renderNumbers();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                if (loaded) saveSettings();
+            }
+        });
     }
 
-    private final class SliderListener implements SeekBar.OnSeekBarChangeListener {
-        private final boolean automatic;
-        SliderListener(boolean automatic) { this.automatic = automatic; }
-
-        @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-            int value = progress + 1;
-            if (automatic) {
-                autoValue.setText(value + "%");
-                if (fromUser) cap = value;
-            } else {
-                aodValue.setText(value + "%");
-                if (fromUser) ratio = value;
-            }
+    private void renderNumbers() {
+        rendering = true;
+        int[] values = {min, max, ratio};
+        for (int i = 0; i < values.length; i++) {
+            sliders[i].setProgress(values[i]);
+            inputs[i].setText(String.valueOf(values[i]));
         }
+        rendering = false;
+    }
 
-        @Override public void onStartTrackingTouch(SeekBar bar) { }
-        @Override public void onStopTrackingTouch(SeekBar bar) {
-            if (loaded) saveSettings();
+    private void enableControls(boolean enable) {
+        autoSwitch.setEnabled(enable);
+        aodSwitch.setEnabled(enable);
+        applyButton.setEnabled(enable);
+        for (int i = 0; i < sliders.length; i++) {
+            sliders[i].setEnabled(enable);
+            inputs[i].setEnabled(enable);
         }
+    }
+
+    private int getInput(int field) throws NumberFormatException {
+        String v = inputs[field].getText().toString().trim();
+        int n = Integer.parseInt(v);
+        if (n < 1 || n > 100) {
+            throw new NumberFormatException("请输入 1～100 的整数");
+        }
+        return n;
+    }
+
+    private void applyTypedValues() {
+        if (!loaded) return;
+        int newMin, newMax, newRatio;
+        try {
+            newMin = getInput(MIN_FIELD);
+            newMax = getInput(MAX_FIELD);
+            newRatio = getInput(AOD_FIELD);
+        } catch (NumberFormatException ex) {
+            status.setText("请输入 1～100 之间的整数百分比，未保存。");
+            return;
+        }
+        if (newMin > newMax) {
+            inputs[MIN_FIELD].setError("最低自动亮度不能超过最高自动亮度");
+            status.setText("最低自动亮度不能大于最高自动亮度，未保存。");
+            return;
+        }
+        min = newMin;
+        max = newMax;
+        ratio = newRatio;
+        renderNumbers();
+        saveSettings();
     }
 
     private static final class ShellResult {
         final int exit;
         final String output;
-        ShellResult(int exit, String output) {
-            this.exit = exit;
+        ShellResult(int code, String output) {
+            this.exit = code;
             this.output = output;
         }
     }
@@ -226,99 +315,96 @@ public final class ControlActivity extends Activity {
     private ShellResult rootShell(String command) throws Exception {
         Process p = new ProcessBuilder("su", "-c", command)
                 .redirectErrorStream(true).start();
-        StringBuilder output = new StringBuilder();
+        StringBuilder result = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(p.getInputStream()))) {
             String line;
-            while ((line = reader.readLine()) != null)
-                output.append(line).append('\n');
+            while ((line = reader.readLine()) != null) result.append(line).append('\n');
         }
-        return new ShellResult(p.waitFor(), output.toString());
+        return new ShellResult(p.waitFor(), result.toString());
     }
 
-    private static int fromOutput(String data, String prefix, int fallback) {
-        for (String line : data.split("\\r?\\n")) {
-            if (!line.startsWith(prefix)) continue;
-            try { return Integer.parseInt(line.substring(prefix.length()).trim()); }
-            catch (NumberFormatException ignored) { return fallback; }
+    private static int parseKey(String output, String key, int fallback) {
+        for (String line : output.split("\\r?\\n")) {
+            if (!line.startsWith(key)) continue;
+            try {
+                return Integer.parseInt(line.substring(key.length()).trim());
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
         }
         return fallback;
     }
 
-    private void setControlsActive(boolean active) {
-        autoSwitch.setEnabled(active);
-        aodSwitch.setEnabled(active);
-        autoSlider.setEnabled(active);
-        aodSlider.setEnabled(active);
-    }
-
     private void readSettings() {
         loaded = false;
-        setControlsActive(false);
-        status.setText("正在请求 Root 权限并读取设置…");
+        enableControls(false);
+        status.setText("正在读取 Root 设置…");
         worker.execute(() -> {
             try {
-                String command =
-                        "printf 'BL_AUTO_ON='; settings get global " + AUTO_ENABLED
+                String cmd = "printf 'BL_AUTO_ON='; settings get global " + AUTO_ENABLED
+                        + "; printf 'BL_AUTO_MIN='; settings get global " + AUTO_MIN
                         + "; printf 'BL_AUTO_CAP='; settings get global " + AUTO_CAP
                         + "; printf 'BL_AOD_ON='; settings get global " + AOD_ENABLED
                         + "; printf 'BL_AOD_RATIO='; settings get global " + AOD_RATIO;
-                ShellResult r = rootShell(command);
+                ShellResult r = rootShell(cmd);
                 if (r.exit != 0 || !r.output.contains("BL_AUTO_ON=")
-                        || !r.output.contains("BL_AOD_RATIO="))
+                        || !r.output.contains("BL_AOD_RATIO=")) {
                     throw new Exception(r.output.trim());
-                boolean newAuto = fromOutput(r.output, "BL_AUTO_ON=", 0) == 1;
-                boolean newAod = fromOutput(r.output, "BL_AOD_ON=", 0) == 1;
-                int newCap = Math.max(1, Math.min(100,
-                        fromOutput(r.output, "BL_AUTO_CAP=", 100)));
-                int newRatio = Math.max(1, Math.min(100,
-                        fromOutput(r.output, "BL_AOD_RATIO=", 10)));
+                }
+                boolean nextAuto = parseKey(r.output, "BL_AUTO_ON=", 0) == 1;
+                boolean nextAod = parseKey(r.output, "BL_AOD_ON=", 0) == 1;
+                int nextMax = Math.max(1, Math.min(100,
+                        parseKey(r.output, "BL_AUTO_CAP=", 100)));
+                int nextMin = Math.max(1, Math.min(nextMax,
+                        parseKey(r.output, "BL_AUTO_MIN=", 1)));
+                int nextRatio = Math.max(1, Math.min(100,
+                        parseKey(r.output, "BL_AOD_RATIO=", 10)));
                 runOnUiThread(() -> {
-                    autoOn = newAuto;
-                    aodOn = newAod;
-                    cap = newCap;
-                    ratio = newRatio;
-                    autoSwitch.setChecked(newAuto);
-                    aodSwitch.setChecked(newAod);
-                    autoSlider.setProgress(newCap - 1);
-                    aodSlider.setProgress(newRatio - 1);
+                    autoOn = nextAuto;
+                    aodOn = nextAod;
+                    min = nextMin;
+                    max = nextMax;
+                    ratio = nextRatio;
+                    autoSwitch.setChecked(nextAuto);
+                    aodSwitch.setChecked(nextAod);
+                    renderNumbers();
                     loaded = true;
-                    setControlsActive(true);
-                    status.setText("已读取系统设置 · Root 已授权");
+                    enableControls(true);
+                    status.setText("Root 已授权，设置已读取。");
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> status.setText(
                         "读取失败：" + ex.getMessage()
-                        + "\n请在 KernelSU 中允许本应用使用 Root，再点「刷新设置」。"));
+                        + "\n请在 KernelSU 中授予本应用 Root 权限，然后点「刷新系统设置」。"));
             }
         });
     }
 
     private void saveSettings() {
         if (!loaded) return;
-        final int newCap = cap;
-        final int newRatio = ratio;
-        final boolean newAuto = autoOn;
-        final boolean newAod = aodOn;
+        final int currentMin = min, currentMax = max, currentRatio = ratio;
+        final boolean currentAuto = autoOn, currentAod = aodOn;
         status.setText("正在保存设置…");
         worker.execute(() -> {
             try {
-                String command = "settings put global " + AUTO_CAP + " " + newCap
-                        + " && settings put global " + AOD_RATIO + " " + newRatio
-                        + " && settings put global " + AUTO_ENABLED + " " + (newAuto ? 1 : 0)
-                        + " && settings put global " + AOD_ENABLED + " " + (newAod ? 1 : 0);
-                ShellResult r = rootShell(command);
-                if (r.exit != 0)
-                    throw new Exception(r.output.trim());
+                String cmd = "settings put global " + AUTO_MIN + " " + currentMin
+                        + " && settings put global " + AUTO_CAP + " " + currentMax
+                        + " && settings put global " + AOD_RATIO + " " + currentRatio
+                        + " && settings put global " + AUTO_ENABLED + " " + (currentAuto ? 1 : 0)
+                        + " && settings put global " + AOD_ENABLED + " " + (currentAod ? 1 : 0);
+                ShellResult r = rootShell(cmd);
+                if (r.exit != 0) throw new Exception(r.output.trim());
                 runOnUiThread(() -> {
-                    if (cap == newCap && ratio == newRatio
-                            && autoOn == newAuto && aodOn == newAod)
-                        status.setText("已保存 · 自动上限 " + newCap
-                                + "% · AOD 比例 " + newRatio + "%");
+                    if (min == currentMin && max == currentMax && ratio == currentRatio
+                            && autoOn == currentAuto && aodOn == currentAod) {
+                        status.setText("已保存：自动亮度 " + currentMin + "%～" + currentMax
+                                + "%，AOD 比例 " + currentRatio + "%");
+                    }
                 });
             } catch (Exception ex) {
                 runOnUiThread(() -> status.setText(
-                        "保存失败：" + ex.getMessage() + "，请检查 Root 授权。"));
+                        "保存失败：" + ex.getMessage() + "，请检查 Root 权限。"));
             }
         });
     }
