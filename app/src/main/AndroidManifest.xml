@@ -3,7 +3,7 @@
             android:hasCode="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription"
-            android:value="PixelOS automatic brightness ceiling and AOD ratio with built-in sliders" />
+            android:value="PixelOS automatic brightness min/max and AOD ratio with sliders and number inputs" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:value="android" />
         <activity android:name=".ControlActivity" android:exported="true"
