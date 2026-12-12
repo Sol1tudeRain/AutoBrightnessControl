@@ -6,6 +6,8 @@ import android.hardware.display.DisplayManager;
 import android.view.Display;
 import java.lang.reflect.Method;
 import java.lang.reflect.Field;
+import android.os.SystemClock;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -53,12 +55,68 @@ public final class Hooks implements IXposedHookLoadPackage {
         return Math.max(lo, Math.min(hi, value));
     }
 
-    /** Android brightness slider is gamma-encoded; approximate the AOSP slider conversion. */
-    private static float sliderPercentToLinear(int percent) {
+    // Match SettingsLib BrightnessUtils: HLG gamma value mapped into the DISPLAY'S
+    // actual slider bounds. The old implementation assumed [0,1] and understated
+    // the floor on panels whose brightnessMinimum is greater than zero.
+    private static volatile float sSliderMin = 0f;
+    private static volatile float sSliderMax = 1f;
+    private static volatile boolean sSliderBoundsReady = false;
+    private static final AtomicBoolean sBoundsRefreshing = new AtomicBoolean(false);
+    private static volatile long sLastBoundsCheckMs = 0L;
+    private static int sLoggedAutoChanges = 0;
+
+    private static float sliderPercentToLinear(int percent, float displayMin, float displayMax) {
         final float x = constrain(percent / 100f, 0f, 1f);
         final float ret = x <= 0.5f ? (x / 0.5f) * (x / 0.5f)
                 : (float) Math.exp((x - 0.55991073f) / 0.17883277f) + 0.28466892f;
-        return constrain(ret / 12f, 0f, 1f);
+        final float normalized = constrain(ret / 12f, 0f, 1f);
+        return displayMin + (displayMax - displayMin) * normalized;
+    }
+
+    /**
+     * BrightnessInfo provides the same brightnessMinimum/Maximum range that the
+     * stock Settings and SystemUI brightness sliders use.
+     *
+     * Query on a worker thread, not inside the display's auto-brightness
+     * calculation path, to avoid a synchronous display-service binder reentry.
+     */
+    private static void refreshSliderBoundsIfNeeded(Context ctx) {
+        if (ctx == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - sLastBoundsCheckMs < 60_000L && sLastBoundsCheckMs != 0L) return;
+        if (!sBoundsRefreshing.compareAndSet(false, true)) return;
+        sLastBoundsCheckMs = now;
+        new Thread(() -> {
+            try {
+                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm == null) return;
+                Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display == null) return;
+                Method method = Display.class.getMethod("getBrightnessInfo");
+                Object info = method.invoke(display);
+                if (info == null) return;
+                Field minField = info.getClass().getField("brightnessMinimum");
+                Field maxField = info.getClass().getField("brightnessMaximum");
+                float lo = minField.getFloat(info);
+                float hi = maxField.getFloat(info);
+                if (!Float.isFinite(lo) || !Float.isFinite(hi)
+                        || lo < 0f || hi <= lo || hi > 2f) return;
+                boolean changed = !sSliderBoundsReady
+                        || Math.abs(sSliderMin - lo) > 0.00001f
+                        || Math.abs(sSliderMax - hi) > 0.00001f;
+                sSliderMin = lo;
+                sSliderMax = hi;
+                sSliderBoundsReady = true;
+                if (changed)
+                    XposedBridge.log(TAG + "Auto slider bounds from BrightnessInfo min="
+                            + lo + " max=" + hi);
+            } catch (Throwable t) {
+                if (!sSliderBoundsReady)
+                    XposedBridge.log(TAG + "Auto slider bounds unavailable; using [0,1]: " + t);
+            } finally {
+                sBoundsRefreshing.set(false);
+            }
+        }, "BrightnessLink-BrightnessInfo").start();
     }
 
     private static void hookAutomaticBrightness(ClassLoader loader) {
@@ -80,13 +138,23 @@ public final class Hooks implements IXposedHookLoadPackage {
                             if (state == Display.STATE_OFF || state == Display.STATE_DOZE
                                     || state == Display.STATE_DOZE_SUSPEND) return;
                         } catch (Throwable ignored) { }
+                        // Read real display slider bounds asynchronously and use latest cache.
+                        refreshSliderBoundsIfNeeded(ctx);
                         int cap = Math.max(1, Math.min(100, readInt(ctx, AUTO_CAP, 100)));
                         int floor = Math.max(1, Math.min(cap, readInt(ctx, AUTO_MIN, 1)));
-                        float linearMin = sliderPercentToLinear(floor);
-                        float linearMax = sliderPercentToLinear(cap);
+                        float displayMin = sSliderMin;
+                        float displayMax = sSliderMax;
+                        float linearMin = sliderPercentToLinear(floor, displayMin, displayMax);
+                        float linearMax = sliderPercentToLinear(cap, displayMin, displayMax);
                         float target = constrain(old, linearMin, linearMax);
                         if (Math.abs(old - target) > 0.000001f) {
                             param.setResult(Float.valueOf(target));
+                            if (++sLoggedAutoChanges <= 30)
+                                XposedBridge.log(TAG + "Auto range applied " + old
+                                        + " => " + target + " slider=" + floor + "%"
+                                        + ".." + cap + "% bounds=[" + displayMin + ","
+                                        + displayMax + "] source="
+                                        + (sSliderBoundsReady ? "BrightnessInfo" : "fallback"));
                         }
                     } catch (Throwable t) { XposedBridge.log(TAG + "Auto hook: " + t); }
                 }
