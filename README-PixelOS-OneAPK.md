@@ -3,14 +3,14 @@
 Branch `pixelos-oneapk` is based on the proven PixelOS `main` hooks.
 The original `Hooks.java` was **not changed**. It retains:
 
-- Automatic brightness maximum (1–100% slider position), via `AutomaticBrightnessController.getAutomaticScreenBrightness`.
+- Automatic brightness minimum and maximum (1–100% slider positions), via `AutomaticBrightnessController.getAutomaticScreenBrightness`.
 - AOD brightness ratio (1–100%) applied at `DreamManagerService.startDozingInternal`.
 - Minimum AOD brightness request **0.005**.
 - The AOD ratio uses **saved normal brightness** where available, not continuous ambient-light tracking.
 
-This build includes a launcher UI for both toggles and sliders. It writes the
+This build includes a launcher UI with both toggles and three sliders plus percentage number inputs. Numeric changes apply using the keyboard Done action or the Apply button. It writes the
 same four `Settings.Global` keys as the previous KernelSU WebUI: 
-`brightnesslink_auto_enabled`, `brightnesslink_auto_cap`,
+`brightnesslink_auto_enabled`, `brightnesslink_auto_min`, `brightnesslink_auto_cap`,
 `brightnesslink_aod_enabled`, `brightnesslink_aod_ratio`.
 
 ### Install
