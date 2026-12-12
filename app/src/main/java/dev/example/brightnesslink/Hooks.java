@@ -15,12 +15,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
  * AOSP-oriented Xposed hooks; ROM specific classes/methods are intentionally optional.
- * Settings are read in the privileged target processes; the controller WebUI writes them.
+ * Settings are read in the privileged target processes; the standalone controller writes them.
  * Defaults OFF so installation itself cannot change display behavior.
  */
 public final class Hooks implements IXposedHookLoadPackage {
     private static final String AUTO_ENABLED = "brightnesslink_auto_enabled";
     private static final String AUTO_CAP = "brightnesslink_auto_cap";
+    private static final String AUTO_MIN = "brightnesslink_auto_min";
     private static final String AOD_ENABLED = "brightnesslink_aod_enabled";
     private static final String AOD_RATIO = "brightnesslink_aod_ratio";
     private static final String TAG = "BrightnessLink: ";
@@ -70,17 +71,23 @@ public final class Hooks implements IXposedHookLoadPackage {
                         Object result = param.getResult();
                         if (!(result instanceof Float)) return;
                         float old = (Float) result;
-                        if (old < 0 || Float.isNaN(old)) return; // invalid brightness sentinel
+                        if (!Float.isFinite(old) || old < 0f || old > 1f) return; // invalid brightness sentinel
                         Context ctx = fieldContext(param.thisObject);
                         if (readInt(ctx, AUTO_ENABLED, 0) != 1) return;
                         // Do not override an explicit Doze policy, if ROM exposes the field.
                         try {
                             int state = XposedHelpers.getIntField(param.thisObject, "mDisplayState");
-                            if (state == Display.STATE_DOZE || state == Display.STATE_DOZE_SUSPEND) return;
+                            if (state == Display.STATE_OFF || state == Display.STATE_DOZE
+                                    || state == Display.STATE_DOZE_SUSPEND) return;
                         } catch (Throwable ignored) { }
-                        int cap = readInt(ctx, AUTO_CAP, 100);
-                        float linearLimit = sliderPercentToLinear(Math.max(1, Math.min(100, cap)));
-                        if (old > linearLimit) param.setResult(linearLimit);
+                        int cap = Math.max(1, Math.min(100, readInt(ctx, AUTO_CAP, 100)));
+                        int floor = Math.max(1, Math.min(cap, readInt(ctx, AUTO_MIN, 1)));
+                        float linearMin = sliderPercentToLinear(floor);
+                        float linearMax = sliderPercentToLinear(cap);
+                        float target = constrain(old, linearMin, linearMax);
+                        if (Math.abs(old - target) > 0.000001f) {
+                            param.setResult(Float.valueOf(target));
+                        }
                     } catch (Throwable t) { XposedBridge.log(TAG + "Auto hook: " + t); }
                 }
             });
@@ -91,7 +98,7 @@ public final class Hooks implements IXposedHookLoadPackage {
     }
 
     // AOD ONLY — receive doze brightness in the system_server DreamManagerService.
-    // Automatic brightness logic above remains unchanged.
+    // AOD ratio behavior remains unchanged by the automatic-brightness floor feature.
     private static int sAodAppliedLogs = 0;
     private static int sAodSkipLogs = 0;
     private static final float MIN_WORKING_DOZE = 0.005f;
