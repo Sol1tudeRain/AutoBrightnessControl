@@ -1,9 +1,9 @@
 # BrightnessLink · PixelOS standalone LSPosed APK
 
 Branch `pixelos-oneapk` is based on the proven PixelOS `main` hooks.
-The original `Hooks.java` was **not changed**. It retains:
+The module retains:
 
-- Automatic brightness minimum and maximum (1–100% slider positions), via `AutomaticBrightnessController.getAutomaticScreenBrightness`.
+- Automatic brightness minimum and maximum (1–100% system slider positions), via `AutomaticBrightnessController.getAutomaticScreenBrightness`. The percentage follows the live `BrightnessRangeController` min/max values rather than a stale cached range or a fixed [0,1] reference. HBM can change the absolute backlight value corresponding to the same percentage.
 - AOD brightness ratio (1–100%) applied at `DreamManagerService.startDozingInternal`.
 - Minimum AOD brightness request **0.005**.
 - The AOD ratio uses **saved normal brightness** where available, not continuous ambient-light tracking.
