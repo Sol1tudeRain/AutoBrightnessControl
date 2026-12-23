@@ -53,10 +53,7 @@ public final class Hooks implements IXposedHookLoadPackage {
         return Math.max(lo, Math.min(hi, value));
     }
 
-    // Convert the requested UI slider percentage using the full-scale [0,1]
-    // brightness reference. BrightnessInfo.brightnessMaximum is a changing
-    // currently-allowed cap (e.g. 1.0 -> 0.295), not a stable slider baseline.
-    // Device/thermal/HBM policy remains enforced by DisplayPowerController.
+    /** Matches Android Settings' gamma-space percentage conversion. */
     private static float sliderPercentToLinear(int percent) {
         final float x = constrain(percent / 100f, 0f, 1f);
         final float ret = x <= 0.5f ? (x / 0.5f) * (x / 0.5f)
@@ -64,7 +61,48 @@ public final class Hooks implements IXposedHookLoadPackage {
         return constrain(ret / 12f, 0f, 1f);
     }
 
+    // AOSP AutomaticBrightnessController already owns the live brightness-range
+    // controller. Reading its in-process methods avoids a Binder call from the
+    // auto-brightness callback and avoids v0.6's stale 60-second BrightnessInfo cache.
+    private static final float[] sFallbackRange = new float[]{0f, 1f};
+    private static int sLoggedRangeErrors = 0;
+    private static int sLoggedRangeTransitions = 0;
     private static int sLoggedAutoChanges = 0;
+    private static float sLastRangeMin = Float.NaN;
+    private static float sLastRangeMax = Float.NaN;
+
+    private static float[] getLiveSliderRange(Object controller) {
+        try {
+            Object range = XposedHelpers.getObjectField(controller, "mBrightnessRangeController");
+            if (range != null) {
+                Object minValue = XposedHelpers.callMethod(range, "getCurrentBrightnessMin");
+                Object maxValue = XposedHelpers.callMethod(range, "getCurrentBrightnessMax");
+                if (minValue instanceof Number && maxValue instanceof Number) {
+                    float lo = ((Number) minValue).floatValue();
+                    float hi = ((Number) maxValue).floatValue();
+                    if (Float.isFinite(lo) && Float.isFinite(hi)
+                            && lo >= 0f && hi > lo && hi <= 1f) {
+                        if ((Math.abs(lo - sLastRangeMin) > 0.00001f
+                                || Math.abs(hi - sLastRangeMax) > 0.00001f
+                                || !Float.isFinite(sLastRangeMax))
+                                && ++sLoggedRangeTransitions <= 30) {
+                            XposedBridge.log(TAG + "Live slider range min=" + lo + " max="
+                                    + hi + " source=BrightnessRangeController");
+                        }
+                        sLastRangeMin = lo;
+                        sLastRangeMax = hi;
+                        return new float[]{lo, hi};
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            if (++sLoggedRangeErrors <= 10)
+                XposedBridge.log(TAG + "Live slider range unavailable: " + error);
+        }
+        // Preserve previous behavior on ROMs without the AOSP field; log that the
+        // percentage is not calibrated rather than claiming an accurate cap.
+        return sFallbackRange;
+    }
 
     private static void hookAutomaticBrightness(ClassLoader loader) {
         try {
@@ -87,15 +125,21 @@ public final class Hooks implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) { }
                         int cap = Math.max(1, Math.min(100, readInt(ctx, AUTO_CAP, 100)));
                         int floor = Math.max(1, Math.min(cap, readInt(ctx, AUTO_MIN, 1)));
-                        float linearMin = sliderPercentToLinear(floor);
-                        float linearMax = sliderPercentToLinear(cap);
+                        float[] range = getLiveSliderRange(param.thisObject);
+                        float linearMin = range[0] + sliderPercentToLinear(floor)
+                                * (range[1] - range[0]);
+                        float linearMax = range[0] + sliderPercentToLinear(cap)
+                                * (range[1] - range[0]);
                         float target = constrain(old, linearMin, linearMax);
                         if (Math.abs(old - target) > 0.000001f) {
                             param.setResult(Float.valueOf(target));
                             if (++sLoggedAutoChanges <= 30)
                                 XposedBridge.log(TAG + "Auto range applied " + old
                                         + " => " + target + " slider=" + floor + "%"
-                                        + ".." + cap + "% baseline=[0,1]");
+                                        + ".." + cap + "% bounds=[" + range[0]
+                                        + "," + range[1] + "]"
+                                        + (range == sFallbackRange ? " source=fallback"
+                                                : " source=live-controller"));
                         }
                     } catch (Throwable t) { XposedBridge.log(TAG + "Auto hook: " + t); }
                 }
