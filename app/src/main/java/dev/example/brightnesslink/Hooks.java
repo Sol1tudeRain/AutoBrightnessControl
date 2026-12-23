@@ -75,8 +75,12 @@ public final class Hooks implements IXposedHookLoadPackage {
         try {
             Object range = XposedHelpers.getObjectField(controller, "mBrightnessRangeController");
             if (range != null) {
-                Object minValue = XposedHelpers.callMethod(range, "getCurrentBrightnessMin");
-                Object maxValue = XposedHelpers.callMethod(range, "getCurrentBrightnessMax");
+                Method readMin = range.getClass().getDeclaredMethod("getCurrentBrightnessMin");
+                Method readMax = range.getClass().getDeclaredMethod("getCurrentBrightnessMax");
+                readMin.setAccessible(true);
+                readMax.setAccessible(true);
+                Object minValue = readMin.invoke(range);
+                Object maxValue = readMax.invoke(range);
                 if (minValue instanceof Number && maxValue instanceof Number) {
                     float lo = ((Number) minValue).floatValue();
                     float hi = ((Number) maxValue).floatValue();
