@@ -30,6 +30,16 @@ jobs:
           jar --create --file app/libs/xposed-api-stubs.jar -C stubs/build .
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Stage Android APK signer utility (no private keys)
+        run: |
+          SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          TOOL="$(find "$SDK_PATH/build-tools" -path '*/lib/apksigner.jar' -type f | sort -V | tail -n 1)"
+          test -n "$TOOL"
+          cp "$TOOL" apk-signer-tool.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-APK-Signer-Tool
+          path: apk-signer-tool.jar
       - uses: actions/upload-artifact@v4
         with:
           name: BrightnessLink-PixelOS-OneAPK
