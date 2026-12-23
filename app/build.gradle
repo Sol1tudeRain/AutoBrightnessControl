@@ -7,8 +7,8 @@ android {
         applicationId 'dev.example.brightnesslink'
         minSdk 29
         targetSdk 35
-        versionCode 6
-        versionName '0.6.0-pixelos-slider-calibration'
+        versionCode 7
+        versionName '0.7.0-pixelos-full-slider-scale'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
